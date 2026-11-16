@@ -162,4 +162,71 @@ assert.ok(rms(plain) > 0.001, 'baseline render is audible');
 console.log(`   rms plain=${rms(plain).toFixed(4)} static=${rms(rStat).toFixed(4)} lfo=${rms(rLfo).toFixed(4)}`);
 ok('offline renderRack honors paramEvents + static param overrides');
 
+// ── 4. linked racks (synthis-uhm.7): one small JSON document, bundles fetched by url + sha256 ──
+{
+	const os = await import('node:os');
+	const path = await import('node:path');
+	const { untar } = await import('../src/vendor/wclap-rack/index.mjs');
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linked-rack-'));
+	const manifestIn = JSON.parse(new TextDecoder().decode(files['MANIFEST.json'] ?? files[Object.keys(files).find((k) => k.endsWith('/MANIFEST.json'))]));
+	const manifest = {};
+	for (const [key, entry] of Object.entries(manifestIn)) {
+		const name = `${key}.wclap.tar.gz`;
+		fs.writeFileSync(path.join(dir, name), bundles[key]);
+		manifest[key] = { url: `./${name}`, sha256: entry.sha256 }; // relative to the document
+	}
+	const linked = { format: 'wclap-rack-link', version: 1, rack, manifest };
+	fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify(linked));
+	fs.writeFileSync(path.join(dir, 'b.json'), JSON.stringify(linked)); // a second rack sharing the bundles
+
+	// count bundle downloads through the file:// fetch shim
+	let bundleFetches = 0;
+	const shim = globalThis.fetch;
+	globalThis.fetch = async (u, ...rest) => { if (String(u).endsWith('.wclap.tar.gz')) bundleFetches++; return shim(u, ...rest); };
+	try {
+		const a = await loadRackBundle(pathToFileURL(path.join(dir, 'a.json')).href);
+		assert.deepEqual(a.rack, rack);
+		assert.deepEqual(Object.keys(a.bundles).sort(), Object.keys(bundles).sort());
+		for (const k of Object.keys(bundles)) assert.deepEqual(Buffer.from(a.bundles[k]), Buffer.from(bundles[k]));
+		assert.ok(a.files['wet-chorus.wclap.tar.gz'], 'the device editor path finds <key>.wclap.tar.gz');
+		const fetchesAfterA = bundleFetches;
+		await loadRackBundle(pathToFileURL(path.join(dir, 'b.json')).href);
+		assert.equal(bundleFetches, fetchesAfterA, 'a second rack with the same bundles downloads none again');
+
+		// renders the same as the tarball form
+		const rA = await renderRack({ rack, bundles: a.bundles, input: null, sampleRate: 48000, preRoll: 128 });
+		const rT = await renderRack({ rack, bundles, input: null, sampleRate: 48000, preRoll: 128 });
+		assert.equal(fingerprint([rA.left, rA.right]), fingerprint([rT.left, rT.right]));
+
+		// a wrong sha256 is refused
+		const bad = { ...linked, manifest: { ...manifest, pearls: { ...manifest.pearls, sha256: '0'.repeat(64) } } };
+		fs.writeFileSync(path.join(dir, 'bad.json'), JSON.stringify(bad));
+		await assert.rejects(loadRackBundle(pathToFileURL(path.join(dir, 'bad.json')).href), /sha256/);
+		// a bundle without a sha256 is refused (linked bundles must be pinned)
+		const unpinned = { ...linked, manifest: { ...manifest, pearls: { url: manifest.pearls.url } } };
+		fs.writeFileSync(path.join(dir, 'unpinned.json'), JSON.stringify(unpinned));
+		await assert.rejects(loadRackBundle(pathToFileURL(path.join(dir, 'unpinned.json')).href), /sha256/);
+	} finally {
+		globalThis.fetch = shim;
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+
+	// ustar prefix: a long path survives untar (synth.is bundle tarballs write deep paths this way)
+	const long = `resource/${'deep/'.repeat(25)}x.wav`;
+	const cut = long.lastIndexOf('/', 100);
+	const header = new Uint8Array(512);
+	const enc = new TextEncoder();
+	header.set(enc.encode(long.slice(cut + 1)), 0);
+	header.set(enc.encode('0000644\0'), 100);
+	header.set(enc.encode('00000000004\0'), 124);
+	header[156] = 0x30;
+	header.set(enc.encode('ustar\0' + '00'), 257);
+	header.set(enc.encode(long.slice(0, cut)), 345);
+	const tar = new Uint8Array(512 + 512 + 1024);
+	tar.set(header, 0);
+	tar.set(enc.encode('RIFF'), 512);
+	assert.equal(new TextDecoder().decode(untar(tar)[long]), 'RIFF');
+}
+ok('linked racks: url + sha256 bundles, shared across racks, same render; ustar long names');
+
 console.log(`\nall ${passed} node tests passed`);

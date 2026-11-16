@@ -9,7 +9,8 @@
   "exports": {
     ".": "./src/index.js",
     "./bindings": "./src/bindings.js",
-    "./rack-worklet.js": "./src/rack-worklet.js"
+    "./rack-worklet.js": "./src/rack-worklet.js",
+    "./wclap-sw.js": "./src/wclap-sw.js"
   },
   "files": [
     "src",

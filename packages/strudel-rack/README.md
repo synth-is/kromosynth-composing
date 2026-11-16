@@ -7,8 +7,60 @@ an optional `source` instrument plus a serial chain of WCLAP audio effects — f
 await installRack();   // after the editor's prebake (globalThis.registerSound must exist)
 
 note("c3 e3 g3").s("wclap-rack").rack('/racks/synth-fx-rack.wclap-rack.tar.gz')
+note("c3").s("wclap-rack").rack('https://api.synth.is/api/racks/<soundId>.json')   // a rack link from Synth.is
 note("c3").s("wclap-rack").rack({ format: 'wclap-rack', version: 1, ... })   // parsed rack.json + bundles via loadRackBundle
 ```
+
+Single quotes around URLs: Strudel's REPL turns double-quoted strings into mini-notation.
+
+## Rack links (linked racks)
+
+`.rack(url)` accepts two forms:
+
+- a **`.wclap-rack.tar.gz`** archive: `rack.json` + `MANIFEST.json` + every plugin bundle inside;
+- a **linked rack**, one small JSON document (what a Synth.is rack link serves):
+
+  ```json
+  { "format": "wclap-rack-link", "version": 1,
+    "rack": { "format": "wclap-rack", "version": 1, "source": { … }, "devices": [ … ] },
+    "manifest": { "<bundleKey>": { "url": "<bundle .wclap.tar.gz>", "sha256": "<sha256 of module.wasm>" } } }
+  ```
+
+  Each bundle is fetched from its `url` (absolute, or relative to the document), its `module.wasm`
+  checked against the pinned `sha256` (a mismatch or a missing sha256 is an error), and cached by
+  sha256 for the page, so racks that share Surge XT download it once. Synth.is serves bundles at
+  content-addressed URLs (`https://synth.is/burst/wclap/<engine>/<version>-<sha12>.wclap.tar.gz`) with
+  open CORS, so a linked rack loads from any origin.
+
+## In your own Strudel
+
+Add the package to a self-hosted Strudel and call `installRack()` once the editor's scope is ready.
+For the plugins' own **editor pages** (the device views), the page also needs the package's service
+worker served from its own origin:
+
+```js
+import { installRack, registerRackGuiWorker } from '@kromosynth/strudel-rack';
+installRack();
+registerRackGuiWorker('/wclap-sw.js');   // serve @kromosynth/strudel-rack/wclap-sw.js at /wclap-sw.js
+```
+
+In a Vite app, copy or symlink `node_modules/@kromosynth/strudel-rack/src/wclap-sw.js` to
+`public/wclap-sw.js` (the composing app symlinks it). Without the worker, racks play; only the editor
+pages are unavailable.
+
+## On strudel.cc
+
+strudel.cc runs code that imports a module from a URL, so a rack plays there without installing
+anything (once the package is on npm):
+
+```js
+const { installRack } = await import('https://cdn.jsdelivr.net/npm/@kromosynth/strudel-rack@0.1.0/src/index.js')
+installRack()
+note("c3 e3 g3").s("wclap-rack").rack('https://api.synth.is/api/racks/<soundId>.json')
+```
+
+A page can only register a service worker from its own origin, so the plugins' editor pages are not
+available on strudel.cc yet.
 
 ## Driving module parameters from the pattern: `.rp()` + `.lfo()`
 

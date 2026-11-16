@@ -38,9 +38,7 @@ installRackIntoStrudel();
 
 // Register the wclap-sw.js service worker so a rack device's own editor page (the bundle's
 // index.html + resource/*) can be served under /__wclap__/… and loaded in an iframe by the
-// RackVizPanel. Harmless when unsupported or already registered.
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/wclap-sw.js').catch((err) => {
-    console.warn('[rackSounds] wclap-sw registration failed (device UIs in iframes unavailable):', err);
-  });
-}
+// RackVizPanel. The worker ships in the package (packages/strudel-rack/src/wclap-sw.js);
+// public/wclap-sw.js is a symlink to it, so the app serves it at its origin root.
+// Harmless when unsupported or already registered.
+strudelRack.registerRackGuiWorker('/wclap-sw.js');

@@ -27,19 +27,81 @@ const WORKLET_URL = new URL('./rack-worklet.js', import.meta.url);
 // ---------------------------------------------------------------------------
 
 const bundleCache = new Map(); // url -> { rack, bundles: { key: archive bytes } }
+const linkedBundleCache = new Map(); // sha256 of module.wasm -> Promise<bundle archive bytes>
 
 /**
- * Load a rack bundle from a .wclap-rack.tar.gz URL (or accept an already-loaded
- * { rack, bundles } / parsed rack.json object). Returns { rack, bundles }.
+ * Fetch one bundle of a linked rack, verify its module.wasm against the pinned sha256, and share it
+ * across racks: two racks that both use Surge XT download it once per page.
+ */
+function fetchLinkedBundle(url, sha256) {
+  if (linkedBundleCache.has(sha256)) return linkedBundleCache.get(sha256);
+  const p = (async () => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`[strudel-rack] bundle ${url}: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const { wasm } = await loadBundleBytesAsync(bytes);
+    const got = await sha256Hex(wasm);
+    if (got !== sha256) throw new Error(`[strudel-rack] bundle ${url}: module.wasm sha256 ${got} does not match the rack's ${sha256}`);
+    return bytes;
+  })();
+  linkedBundleCache.set(sha256, p);
+  p.catch(() => linkedBundleCache.delete(sha256)); // a failed fetch may be retried
+  return p;
+}
+
+/**
+ * A linked rack (synth.is rack links, GET /api/racks/<id>.json): one small JSON document
+ *   { format: 'wclap-rack-link', version: 1, rack: <wclap-rack v1>, manifest: { <key>: { url, sha256 } } }
+ * whose manifest urls (absolute, or relative to the document's own URL) name content-addressed bundle
+ * archives. Every bundle the rack uses must be pinned by sha256; each is verified after download.
+ */
+async function loadLinkedRack(doc, docUrl) {
+  const rack = doc.rack;
+  if (!rack || rack.format !== 'wclap-rack') throw new Error('[strudel-rack] linked rack: "rack" is not a wclap-rack document');
+  const manifest = doc.manifest || {};
+  const keys = [...new Set([rack.source?.bundle, ...(rack.devices ?? []).map((d) => d.bundle)].filter(Boolean))];
+  const bundles = {};
+  const files = {}; // shaped like an untarred rack archive, so the device editor path finds <key>.wclap.tar.gz
+  await Promise.all(keys.map(async (key) => {
+    const entry = manifest[key];
+    if (!entry || !entry.url || !entry.sha256) throw new Error(`[strudel-rack] linked rack: bundle "${key}" needs a url and a sha256 in the manifest`);
+    const base = typeof location !== 'undefined' ? new URL(docUrl, location.href) : new URL(docUrl);
+    bundles[key] = await fetchLinkedBundle(new URL(entry.url, base).href, entry.sha256);
+    files[`${key}.wclap.tar.gz`] = bundles[key];
+  }));
+  return { rack, bundles, files, manifest };
+}
+
+const looksLikeJson = (raw) => {
+  for (const b of raw) {
+    if (b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09) continue;
+    return b === 0x7b; // '{'
+  }
+  return false;
+};
+
+/**
+ * Load a rack from a URL — a .wclap-rack.tar.gz archive, or a linked rack JSON document (a synth.is
+ * rack link) — or accept an already-loaded { rack, bundles } / parsed linked-rack object.
+ * Returns { rack, bundles, files }.
  */
 export async function loadRackBundle(spec) {
   if (spec && typeof spec === 'object' && spec.rack && spec.bundles) return spec;
   if (spec && typeof spec === 'object' && spec.format === 'wclap-rack') {
-    throw new Error('[strudel-rack] a bare rack.json needs its bundles — pass a .wclap-rack.tar.gz URL or { rack, bundles }');
+    throw new Error('[strudel-rack] a bare rack.json needs its bundles — pass a .wclap-rack.tar.gz URL, a rack link, or { rack, bundles }');
   }
   const url = String(spec);
   if (bundleCache.has(url)) return bundleCache.get(url);
-  const raw = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`[strudel-rack] ${url}: HTTP ${res.status}`);
+  const raw = new Uint8Array(await res.arrayBuffer());
+  if (looksLikeJson(raw)) {
+    const doc = JSON.parse(new TextDecoder().decode(raw));
+    if (doc.format !== 'wclap-rack-link') throw new Error(`[strudel-rack] ${url}: JSON that is not a linked rack (format "${doc.format}")`);
+    const out = await loadLinkedRack(doc, url);
+    bundleCache.set(url, out);
+    return out;
+  }
   const files = await untarArchiveAsync(raw);
   const get = (n) => files[n] ?? files[Object.keys(files).find((k) => k.endsWith('/' + n))];
   const rack = JSON.parse(new TextDecoder().decode(get('rack.json')));
@@ -386,6 +448,28 @@ export function getRack(rackSpec) {
 /** The untarred archive files of a loaded rack (name -> bytes), or null. */
 export function getRackFiles(rackSpec) {
 	return bundleCache.get(String(rackSpec))?.files ?? null;
+}
+
+/**
+ * Register the rack device-editor service worker (synthis-uhm.10). The worker ships in this package
+ * as `src/wclap-sw.js` (`@kromosynth/strudel-rack/wclap-sw.js`); a host page must serve that file
+ * from its OWN origin, at a path whose scope covers `/__wclap__/` (the origin root is simplest: copy or
+ * symlink it to `public/wclap-sw.js` in a Vite app), then call this once at startup. Without the
+ * worker, racks still play; only the plugins' own editor pages are unavailable (serveRackBundleUi
+ * returns null). A page cannot register a worker from another origin, which is why strudel.cc itself
+ * cannot use this path.
+ *
+ * @param {string} [url='/wclap-sw.js'] where the host serves the worker file
+ * @returns {Promise<ServiceWorkerRegistration|null>} null when unsupported or registration failed
+ */
+export async function registerRackGuiWorker(url = '/wclap-sw.js') {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  try {
+    return await navigator.serviceWorker.register(url);
+  } catch (err) {
+    console.warn('[strudel-rack] wclap-sw registration failed (device editor pages unavailable):', err);
+    return null;
+  }
 }
 
 /** Serve one bundle's ui files to the app's /wclap-sw.js service worker and return the URL prefix
