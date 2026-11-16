@@ -12,6 +12,7 @@
  *   expressions  pat_source      FN, PAT                 pat_call       FN, ITEMn
  *                pat_ident       NAME                    pat_chain      SOURCE, METHODS
  *                arg_num NUM     arg_str TEXT            arg_fn         PARAM, METHODS
+ *                arg_obj         PROPS   (obj_prop KEY, VALUE stacked under PROPS)
  *   methods      m_call          NAME, ARGn  (stacked under METHODS)
  *   mini         mini_seq / mini_alt / mini_stack  ITEMn
  *                mini_sound NAME   mini_word TEXT   mini_rest   mini_raw TEXT
@@ -78,6 +79,18 @@ function methodBlocks(chain, kitNames) {
   return first;
 }
 
+function propBlocks(props, kitNames) {
+  let first = null;
+  let prev = null;
+  for (const p of props) {
+    // { s: "kick" } names a sound, exactly as .s("kick") does.
+    const block = { type: 'obj_prop', fields: { KEY: p.key }, inputs: { VALUE: { block: exprBlock(p.value, kitNames, SOUND_FNS.has(p.key)) } } };
+    if (!first) first = block; else prev.next = { block };
+    prev = block;
+  }
+  return first;
+}
+
 function exprBlock(e, kitNames, soundCtx) {
   const { chain, ...base } = e;
   let block;
@@ -87,6 +100,11 @@ function exprBlock(e, kitNames, soundCtx) {
     case 'fn': {
       block = { type: 'arg_fn', fields: { PARAM: base.param } };
       if (chain?.length) block.inputs = { METHODS: { block: methodBlocks(chain, kitNames) } };
+      return block;
+    }
+    case 'obj': {
+      block = { type: 'arg_obj' };
+      if (base.props?.length) block.inputs = { PROPS: { block: propBlocks(base.props, kitNames) } };
       return block;
     }
     case 'mini': block = miniBlock(base.text, kitNames, soundCtx); break;
@@ -199,6 +217,18 @@ function methodsFrom(first) {
   return out;
 }
 
+/** A setting with no value plugged in, or no name, is not in the text yet — like an empty slot. */
+function propsFrom(first) {
+  const out = [];
+  for (let b = first; b; b = b.next?.block) {
+    if (b.type !== 'obj_prop') continue;
+    const key = String(field(b, 'KEY'));
+    const v = child(b, 'VALUE');
+    if (key && v) out.push({ key, value: exprFromBlock(v) });
+  }
+  return out;
+}
+
 function exprFromBlock(b) {
   if (b.type.startsWith('mini_')) {
     return b.type === 'mini_raw'
@@ -208,6 +238,7 @@ function exprFromBlock(b) {
   switch (b.type) {
     case 'arg_num': return { kind: 'num', text: String(field(b, 'NUM', '0')) };
     case 'arg_str': return { kind: 'str', text: String(field(b, 'TEXT')) };
+    case 'arg_obj': return { kind: 'obj', props: propsFrom(child(b, 'PROPS')) };
     case 'arg_fn': return { kind: 'fn', param: String(field(b, 'PARAM', 'x')) || 'x', chain: methodsFrom(child(b, 'METHODS')) };
     case 'pat_ident': return { kind: 'ident', name: String(field(b, 'NAME', 'silence')) };
     case 'pat_source': {
@@ -219,7 +250,7 @@ function exprFromBlock(b) {
     case 'pat_chain': {
       const srcB = child(b, 'SOURCE');
       const base = srcB ? exprFromBlock(srcB) : { kind: 'ident', name: 'silence' };
-      if (base.kind === 'num' || base.kind === 'str' || base.kind === 'fn') return base; // nothing to chain onto
+      if (base.kind === 'num' || base.kind === 'str' || base.kind === 'fn' || base.kind === 'obj') return base; // nothing to chain onto
       const chain = [...(base.chain || []), ...methodsFrom(child(b, 'METHODS'))];
       const out = { ...base };
       delete out.chain;

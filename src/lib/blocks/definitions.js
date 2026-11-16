@@ -34,6 +34,7 @@ const COLOUR = {
   call: '#3d6fd6',     // stack() cat() …
   method: '#8a63d2',   // .fast() .lpf() …
   value: '#56607a',    // numbers, names, strings
+  obj: '#a8543a',      // { name: value } settings
   mini: '#b8761f',     // sequence / alternate / together
   sound: '#12755f',    // a kit sound
   word: '#7b5a2e',     // a word or note
@@ -50,8 +51,10 @@ export const METHODS = {
       ['speed', 'playback speed (negative = reversed)'], ['ply', 'repeat each event in place'], ['s', 'play with this sound'],
       ['n', 'sample number or scale step'], ['note', 'pitch'], ['clip', 'note length, in steps'], ['cut', 'cut group (stops the previous sound)'],
       ['jux', 'apply to the right channel only'], ['add', 'add to the values'], ['scale', 'snap to a scale'], ['bank', 'sample bank'],
-      ['superimpose', 'layer a changed copy on top'], ['segment', 'sample a signal N times a cycle'], ['crush', 'bit-crush'], ['shape', 'distortion']],
-  2: [['every', 'every N cycles, do'], ['off', 'layer a shifted, changed copy'], ['range', 'scale a signal between'],
+      ['superimpose', 'layer a changed copy on top'], ['segment', 'sample a signal N times a cycle'], ['crush', 'bit-crush'], ['shape', 'distortion'],
+      ['fp', 'set a Faust instrument\u2019s sliders: { name: value }'], ['rp', 'set several rack params: { \'device/param\': value }'],
+      ['lfo', 'wobble a rack param: { rate, depth, shape }'], ['env', 'envelope on a rack param: { a, d, s, r }']],
+  2: [['rp', 'set one rack param: \'device/param\', value'], ['every', 'every N cycles, do'], ['off', 'layer a shifted, changed copy'], ['range', 'scale a signal between'],
       ['euclid', 'N hits spread over M steps'], ['sometimesBy', 'with this probability, do'], ['when', 'when true, do']],
   3: [['echo', 'repeats, time, feedback'], ['euclidRot', 'hits, steps, shift']],
   4: [['adsr', 'attack, decay, sustain, release']],
@@ -219,6 +222,29 @@ export function defineBlocks(Blockly, env) {
     },
   };
 
+  // ---- settings: { name: value, … } ----------------------------------------
+  Blockly.Blocks.arg_obj = {
+    init() {
+      this.appendDummyInput().appendField('{ }');
+      this.appendStatementInput('PROPS').setCheck('Prop');
+      this.setOutput(true, 'Expr');
+      this.setColour(COLOUR.obj);
+      this.setTooltip('Named settings, written  { name: value, other: value }  in text. Stack one "name : value" block inside for each. Used by .fp() for a Faust instrument\u2019s sliders, and by .rp() .lfo() .env() for rack params.');
+    },
+  };
+  Blockly.Blocks.obj_prop = {
+    init() {
+      this.appendValueInput('VALUE').setCheck(EXPR)
+        .appendField(new Blockly.FieldTextInput('name', (v) => (String(v ?? '').length ? String(v) : null)), 'KEY')
+        .appendField(':');
+      this.setInputsInline(true);
+      this.setPreviousStatement(true, 'Prop');
+      this.setNextStatement(true, 'Prop');
+      this.setColour(COLOUR.obj);
+      this.setTooltip('One setting: its name, and the value to give it. The value can be a number, text, or a pattern like "<2 6 12>". A setting with no value plugged in is left out of the text.');
+    },
+  };
+
   // ---- methods -------------------------------------------------------------
   Blockly.Blocks.m_call = {
     argCount_: 1,
@@ -346,6 +372,8 @@ const seq = (...words) => ({
   inputs: Object.fromEntries(words.map((w, i) => [`ITEM${i}`, { block: typeof w === 'string' ? { type: 'mini_word', fields: { TEXT: w } } : w }])),
 });
 const num = (n) => ({ block: { type: 'arg_num', fields: { NUM: String(n) } } });
+const prop = (key, value, next) => ({ type: 'obj_prop', fields: { KEY: key }, inputs: { VALUE: value }, ...(next ? { next: { block: next } } : {}) });
+const obj = (first) => ({ block: { type: 'arg_obj', inputs: { PROPS: { block: first } } } });
 const method = (name, ...args) => ({
   kind: 'block', type: 'm_call', fields: { NAME: name }, extraState: { argCount: args.length },
   inputs: Object.fromEntries(args.map((a, i) => [`ARG${i}`, a])),
@@ -396,6 +424,8 @@ export function makeToolbox(env) {
           method('s', { block: seq(sound(a)) }),
           method('jux', { block: { type: 'pat_ident', fields: { NAME: 'rev' } } }),
           method('every', num(4), { block: { type: 'arg_fn', fields: { PARAM: 'x' }, inputs: { METHODS: { block: { type: 'm_call', fields: { NAME: 'fast' }, extraState: { argCount: 1 }, inputs: { ARG0: num(2) } } } } } }),
+          method('fp', obj(prop('name', num(0.5)))),
+          method('lfo', obj(prop('rate', num(0.5), prop('depth', num(0.5))))),
           method('lpf', { block: { type: 'pat_chain', inputs: { SOURCE: { block: { type: 'pat_ident', fields: { NAME: 'sine' } } }, METHODS: { block: { type: 'm_call', fields: { NAME: 'range' }, extraState: { argCount: 2 }, inputs: { ARG0: num(200), ARG1: num(2000) } } } } } }),
         ],
       },
@@ -410,6 +440,8 @@ export function makeToolbox(env) {
           { kind: 'block', type: 'pat_ident', fields: { NAME: 'sine' } },
           { kind: 'block', type: 'arg_num', fields: { NUM: '2' } },
           { kind: 'block', type: 'arg_str', fields: { TEXT: 'C:minor' } },
+          { kind: 'block', ...obj(prop('name', num(0.5))).block },
+          { kind: 'block', ...prop('name', num(0.5)) },
         ],
       },
     ],

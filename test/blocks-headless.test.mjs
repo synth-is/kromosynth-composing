@@ -42,6 +42,9 @@ const PROGRAMS = [
   's("{kick hat, hat hat hat}").someUnknownMethod(1, "a b", \'c\', rev)',
   's("kick(3,8,2) hat? ~ kick:2!2 [hat hat]/2 kick@3")',
   'weirdFn(s("kick"), "hat*2", 3).gain(.5)',
+  'note("c3 e3").s("bell").fp({ ratio: 2, cutMul: "<2 6 12>" })',
+  "note(\"c3\").s(\"wclap-rack\").rack('/racks/x.tar.gz')\n  .rp({ 'a.b/Speed': 5, '1/Size': 0.6 })\n  .lfo({ c: 'a.b/Speed', rate: 0.25, shape: 'saw' })\n  .env({})",
+  's("kick").x({ nested: { deep: x => x.fast(2) }, sig: sine.range(1, 2) })',
 ];
 
 test('headless: every block definition loads what the converter produces, and saves it back unchanged', () => {
@@ -122,6 +125,31 @@ test('headless: adding a method block appends to the chain; a new statement bloc
   play.nextConnection.connect(also.previousConnection);
   await tick();
   assert.equal(editor.text, 's("kick").fast(2)\n$: s("hat")\n');
+});
+
+test('headless: settings — edit a value, rename one, add one, and the text follows', async () => {
+  const { workspace, editor, type } = setup();
+  type('// bell\nnote("c3").s("bell").fp({ ratio: 2 })\n');
+  const [first] = workspace.getBlocksByType('obj_prop');
+  assert.equal(first.getFieldValue('KEY'), 'ratio');
+  first.getInputTargetBlock('VALUE').setFieldValue('3', 'NUM');
+  await tick();
+  assert.equal(editor.text, '// bell\nnote("c3").s("bell").fp({ ratio: 3 })\n');
+  first.setFieldValue('1/ratio', 'KEY');
+  await tick();
+  assert.equal(editor.text, "// bell\nnote(\"c3\").s(\"bell\").fp({ '1/ratio': 3 })\n");
+  first.setFieldValue('', 'KEY');
+  assert.equal(first.getFieldValue('KEY'), '1/ratio', 'a setting cannot lose its name');
+  // a second setting: nothing is written until it has a value
+  const second = workspace.newBlock('obj_prop');
+  second.setFieldValue('gain', 'KEY');
+  first.nextConnection.connect(second.previousConnection);
+  await tick();
+  assert.equal(editor.text, "// bell\nnote(\"c3\").s(\"bell\").fp({ '1/ratio': 3 })\n");
+  const half = Blockly.serialization.blocks.append({ type: 'arg_num', fields: { NUM: '.5' } }, workspace);
+  second.getInput('VALUE').connection.connect(half.outputConnection);
+  await tick();
+  assert.equal(editor.text, "// bell\nnote(\"c3\").s(\"bell\").fp({ '1/ratio': 3, gain: .5 })\n");
 });
 
 test('headless: text outside the subset pauses the link; fixing it resumes', async () => {

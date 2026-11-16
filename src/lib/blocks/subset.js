@@ -26,10 +26,12 @@
  *                2, -1, 1/8                                 a number
  *                x => x.fast(2)                             a one-parameter function
  *                                                           whose body is a chain on it
+ *                { cutoff: 800, 'fx/size': "<.2 .6>" }      named settings: plain keys,
+ *                                                           any of the above as values
  *                <any of the above>.method(args).method()   a method chain
  *
- * NOT in it, and reported by name: variables, function definitions, object and
- * list arguments, await, property access without a call, anything else.
+ * NOT in it, and reported by name: variables, function definitions, list
+ * arguments, await, property access without a call, anything else.
  *
  * REGENERATION KEEPS YOUR FORMATTING. Each statement remembers its original source
  * text and the comments around it. When blocks are turned back into text, a
@@ -64,7 +66,6 @@ const FRIENDLY = {
   ForOfStatement: 'loops',
   WhileStatement: 'loops',
   ReturnStatement: 'return',
-  ObjectExpression: 'object arguments ({ … })',
   ArrayExpression: 'lists ([ … ])',
   AwaitExpression: 'await',
   MemberExpression: 'property access without a call',
@@ -159,11 +160,14 @@ function convStatement(node, src) {
   }
 
   const expr = convExpr(ex, src);
-  if (expr.kind === 'num' || expr.kind === 'str' || expr.kind === 'fn') {
+  if (!canChain(expr)) {
     throw new Unsupported('a statement that is not a pattern', ex);
   }
   return { kind: 'play', label, expr };
 }
+
+/** Values a method can be called on. Numbers, plain strings, functions and settings are not. */
+const canChain = (e) => e.kind !== 'num' && e.kind !== 'str' && e.kind !== 'fn' && e.kind !== 'obj';
 
 function isNumeric(node) {
   if (node.type === 'Literal') return typeof node.value === 'number';
@@ -187,8 +191,8 @@ function convExpr(node, src) {
   }
   const base = convBase(cur, src);
   if (chain.length) {
-    if (base.kind === 'num' || base.kind === 'str' || base.kind === 'fn') {
-      throw new Unsupported('a method call on a number, plain string or function', node);
+    if (!canChain(base)) {
+      throw new Unsupported('a method call on a number, plain string, function or { … }', node);
     }
     base.chain = chain;
   }
@@ -228,9 +232,23 @@ function convBase(node, src) {
       }
       return { kind: 'fn', param: p[0].name, chain: body.chain || [] };
     }
+    case 'ObjectExpression':
+      return { kind: 'obj', props: node.properties.map((p) => convProp(p, src)) };
     default:
       throw new Unsupported(friendly(node.type), node);
   }
+}
+
+/** One `key: value` of a { … }. Keys are kept as plain strings; quotes are the printer's business. */
+function convProp(p, src) {
+  if (p.type !== 'Property') throw new Unsupported(friendly(p.type), p);
+  if (p.computed) throw new Unsupported('computed names inside { … }  ([name]: value)', p);
+  if (p.kind !== 'init' || p.method) throw new Unsupported('functions defined inside { … }', p);
+  let key;
+  if (p.key.type === 'Identifier') key = p.key.name;
+  else if (p.key.type === 'Literal' && (typeof p.key.value === 'string' || typeof p.key.value === 'number')) key = String(p.key.value);
+  else throw new Unsupported('this kind of name inside { … }', p.key);
+  return { key, value: convExpr(p.value, src) }; // shorthand { a } arrives as a: a
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +265,8 @@ function quotePlain(text) {
   return `'${String(text).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n')}'`;
 }
 
+const printKey = (key) => (/^[A-Za-z_$][\w$]*$/.test(key) ? key : quotePlain(key));
+
 const isSimple = (e) => !e.chain?.length && (e.kind === 'num' || e.kind === 'str' || e.kind === 'ident' || e.kind === 'mini');
 
 export function printExpr(e, ind = '') {
@@ -255,6 +275,14 @@ export function printExpr(e, ind = '') {
     case 'num': return String(e.text).trim() || '0';
     case 'str': return quotePlain(e.text);
     case 'fn': return `${e.param} => ${e.param}${(e.chain || []).map((m) => printMethod(m, ind)).join('')}`;
+    case 'obj': {
+      const props = e.props || [];
+      if (!props.length) return '{}';
+      const inline = `{ ${props.map((p) => `${printKey(p.key)}: ${printExpr(p.value, ind)}`).join(', ')} }`;
+      if (!inline.includes('\n') && ind.length + inline.length <= 72) return inline;
+      const inner = `${ind}  `;
+      return `{\n${props.map((p) => `${inner}${printKey(p.key)}: ${printExpr(p.value, inner)}`).join(',\n')}\n${ind}}`;
+    }
     case 'mini': base = quoteMini(e.text); break;
     case 'ident': base = e.name; break;
     case 'source': base = `${e.fn}(${printExpr(e.arg, ind)})`; break;

@@ -34,6 +34,7 @@ never heard of still round-trips; it just shows its own name.
 | `stack(a, b)` `cat(a, b)` `anyFn(a, b)` | a call with one slot per pattern, growing as filled |
 | `.fast(2)` `.lpf(800)` `.anything(…)` up to 4 arguments | a change block, stacked like Scratch |
 | `x => x.fast(2)` | "x ⇒ do to it", with changes stacked inside |
+| `{ cutoff: 800, 'fx/size': "<.2 .6>" }` | `{ }` settings, with one "name : value" block stacked inside per setting |
 | `silence` `sine` `rev` … | a name |
 | `2` `-1` `1/8` · `'text'` | a number · plain text |
 | `"…"` or `` `…` `` | the mini-notation, as nested blocks (below) |
@@ -55,9 +56,24 @@ A string outside that (polymeter `{ }`, random choice `|`, a comma inside `< >`)
 **one "pattern text" block**. That is a fallback for a single string and pauses nothing.
 
 **Pauses the link**, each reported by name and line: variables, function definitions,
-object and list arguments (`.fp({ … })`), `await`, property access without a call, labels
-other than `$:` and `_$:`, functions that are not `x => x.something()`, and syntax errors
-while you type.
+list arguments (`[1, 2]`), `await`, property access without a call, labels other than
+`$:` and `_$:`, functions that are not `x => x.something()`, and syntax errors while you
+type.
+
+### Settings: `{ name: value }`
+
+The app's own Faust and rack code passes named settings in curly braces:
+`.fp({ cutMul: "<2 6 12>" })`, `.rp({ '1/Size': 0.6 })`, `.lfo({ rate: 0.5, shape: 'saw' })`.
+In blocks that is a `{ }` block holding one "name : value" block per setting.
+
+- A value is anything blocks can show: a number, plain text, a pattern, a name, a call,
+  even another `{ }`.
+- A name is kept without its quotes. When text is written, a name that needs quotes
+  (`1/Size`, `wet mix`) gets them and a plain one (`cutoff`) does not.
+- A setting with no value plugged in yet is left out of the text, like an empty slot.
+- `{ s: "kick" }` names a sound, so a kit sound there is a sound block.
+- Still pausing: spread (`{ ...more }`), computed names (`{ [name]: 1 }`) and functions
+  defined inside the braces.
 
 ## What happens to my formatting and comments
 
@@ -116,8 +132,8 @@ chunks of about 230 KB gzipped in total. Its few media files are served from `no
 2. A new method name in the dropdown: one line in `METHODS` in `definitions.js`. Not needed
    for it to work, only for it to be offered.
 
-Likely next shapes, from what the app itself inserts: object arguments (the Faust `.fp({…})`
-and rack `.rp({…})` calls), `const name = pattern` with the name used later, and `<a b, c>`.
+Likely next shapes: `const name = pattern` with the name used later, list arguments
+(`arrange([4, "…"], …)`), and `<a b, c>`.
 
 ## Known limits
 

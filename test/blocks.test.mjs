@@ -96,6 +96,11 @@ const PROGRAMS = [
   's("{bd sd, hh hh hh}")',
   'cat("bd sd", "hh*4").s()',
   's("bd").off(1/8, x => x.speed(2)).echo(3, 1/8, .5)',
+  'note("c3 e3").s("bell").fp({ ratio: 2 })',
+  'note("c3").s("bell").fp({ cutMul: "<2 6 12>", gain: .5 })',
+  "note(\"c3\").s(\"wclap-rack\").rack('/racks/synth-fx-rack.wclap-rack.tar.gz')\n  .rp({ 'studio.opendaw.commons.wet-chorus/Speed': 5, '1/Size': 0.6 })\n  .lfo({ c: 'studio.opendaw.commons.wet-chorus/Speed', rate: 0.25, depth: 0.8 }) // wobble",
+  's("bd").env({\n  a: 0.05,   // attack\n  d: 0.4,\n}).set({})',
+  's("bd").x({ "quoted": 1, 2: sine.range(1, 2), nested: { deep: x => x.fast(2) }, short })',
 ];
 
 test('subset: an untouched program comes back byte for byte', () => {
@@ -174,7 +179,12 @@ test('subset: a mini string outside the subset is one text block, and does not p
 test('subset: code outside it pauses with the line and a reason in plain words', () => {
   const cases = [
     ['s("bd")\nconst x = 3\ns("hh")', 2, /variables/],
-    ['s("bd").fp({ lvl: .5 })', 1, /object arguments/],
+    ['s("bd").fp({ ...more })', 1, /spread/],
+    ['s("bd").fp({ [name]: 1 })', 1, /computed names inside/],
+    ['s("bd").fp({ f() {} })', 1, /functions defined inside/],
+    ['s("bd").fp({ a: 1 }.b())', 1, /method call on a number, plain string, function or \{/],
+    ['({ a: 1 })', 1, /not a pattern/],
+    ['s("bd").arrange([1, 2])', 1, /lists/],
     ['s("bd")\n\nawait samples("github:x/y")', 3, /await/],
     ['s("bd").every(4, x => { return x })', 1, /functions other than/],
     ['s("bd").every(4, x => y.fast(2))', 1, /not a chain on its parameter/],
@@ -192,6 +202,40 @@ test('subset: code outside it pauses with the line and a reason in plain words',
     assert.equal(res.line, line, code);
     assert.match(res.reason, re, code);
   }
+});
+
+test('subset: { … } settings become a block with one stacked block per setting', () => {
+  const ctx = { kitNames: new Set(['kick']) };
+  const { state } = roundTrip('note("c3").fp({ cutMul: "<2 6>", \'1/Size\': .6, s: "kick" })', ctx);
+  const objB = state.blocks.blocks[0].inputs.METHODS.block.inputs.ARG0.block;
+  assert.equal(objB.type, 'arg_obj');
+  const p0 = objB.inputs.PROPS.block;
+  assert.equal(p0.type, 'obj_prop');
+  assert.equal(p0.fields.KEY, 'cutMul');
+  assert.equal(p0.inputs.VALUE.block.type, 'mini_alt');
+  const p1 = p0.next.block;
+  assert.equal(p1.fields.KEY, '1/Size', 'the key is held without its quotes');
+  assert.equal(p1.inputs.VALUE.block.type, 'arg_num');
+  assert.equal(p1.next.block.inputs.VALUE.block.type, 'mini_sound', '{ s: "kick" } names a sound, like .s("kick")');
+});
+
+test('subset: editing a setting reprints the statement; names that need quotes get them', () => {
+  const { state, res } = roundTrip('s("bd").rp({ \'1/Size\': 0.6, depth: 1 })   // keep\n');
+  const p0 = state.blocks.blocks[0].inputs.METHODS.block.inputs.ARG0.block.inputs.PROPS.block;
+  p0.inputs.VALUE.block.fields.NUM = '0.9';
+  p0.next.block.fields.KEY = 'wet mix';
+  assert.equal(printProgram(blocksToProgram(state).stmts, res.program.tail), 's("bd").rp({ \'1/Size\': 0.9, \'wet mix\': 1 })   // keep\n');
+});
+
+test('subset: a setting with no value yet is left out; an empty { } prints as {}; long ones go one per line', () => {
+  const { state, res } = roundTrip('s("bd").fp({ a: 1, b: 2 })');
+  const objB = state.blocks.blocks[0].inputs.METHODS.block.inputs.ARG0.block;
+  delete objB.inputs.PROPS.block.next.block.inputs.VALUE;
+  assert.equal(printProgram(blocksToProgram(state).stmts, res.program.tail), 's("bd").fp({ a: 1 })');
+  delete objB.inputs;
+  assert.equal(printProgram(blocksToProgram(state).stmts, res.program.tail), 's("bd").fp({})');
+  const long = parseProgram('s("bd").fp({ firstLongSettingName: "<200 400 800 1600>", secondLongSettingName: sine.range(200, 2000) })');
+  assert.equal(long.program.canon[0], 's("bd")\n  .fp({\n    firstLongSettingName: "<200 400 800 1600>",\n    secondLongSettingName: sine.range(200, 2000)\n  })');
 });
 
 test('subset: a syntax error (you are mid-typing) pauses too, and says where', () => {
