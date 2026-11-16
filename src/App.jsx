@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import StrudelPad from './components/StrudelPad.jsx';
 import RackVizPanel from './components/RackVizPanel.jsx';
+import WalkPanel from './components/WalkPanel.jsx';
 import * as api from './lib/api.js';
 import { getEvoRunId, isDefaultSettings, DEFAULT_RENDER } from './lib/render.js';
 import { makeSnapshot, appendSnapshot, snapshotLabel } from './lib/trajectory.js';
@@ -8,7 +9,8 @@ import { isAbletonHost, buildStemsSelection, sendToLive } from './lib/ableton.js
 import { bytesToBase64 } from './lib/wav.js';
 import { downloadWav, DEFAULT_BOUNCE } from './lib/offlineRender.js';
 import { renderToWavUrl } from './lib/renderClient.js';
-import { playAudition, stopAudition } from './lib/audition.js';
+import { playAudition, playAuditionSequence, stopAudition } from './lib/audition.js';
+import { walkNames, describeWalk } from './lib/walks.js';
 import { prewarmBrowserRenderer, hasGpu } from './lib/browserRender.js';
 import {
   loadRenderMode, saveRenderMode, resolveRenderMode,
@@ -92,6 +94,9 @@ export default function App() {
   const replayAfterRenderRef = useRef(false);
   // Lets an AI (or other labelled) edit stamp the next trajectory snapshot; consumed by handleEval.
   const pendingLabelRef = useRef(null);
+  // Set when code that names NEW kit entries was just inserted: play once the kit
+  // state has committed, or the pad would register the previous kit's samples.
+  const playAfterKitRef = useRef(false);
   // Opcodes the surprise action has already offered this session, so pressing it
   // repeatedly keeps moving instead of circling the same few.
   const surprisedWithRef = useRef([]);
@@ -125,6 +130,10 @@ export default function App() {
   const [instruments, setInstruments] = useState([]);
   const [addingInstrument, setAddingInstrument] = useState(null); // soundId currently compiling
   const [settingsFor, setSettingsFor] = useState(null);
+  // The walk panel (lib/walks.js): { seedName } starts a walk from a kit sound,
+  // { groupId } reopens one already pinned in the kit. null = closed.
+  const [walkPanel, setWalkPanel] = useState(null);
+  const [walkStep, setWalkStep] = useState(null); // which step of a walk is sounding
   const [auditionId, setAuditionId] = useState(null);
   const [status, setStatus] = useState('');
 
@@ -295,6 +304,12 @@ export default function App() {
   }, [kit]);
 
   useEffect(() => {
+    if (!playAfterKitRef.current) return;
+    playAfterKitRef.current = false;
+    padRef.current?.play();
+  }, [kit]);
+
+  useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoadingSounds(true);
@@ -354,6 +369,7 @@ export default function App() {
   const removeFromKit = (name) => {
     setKit((prev) => prev.filter((k) => k.name !== name));
     if (settingsFor === name) setSettingsFor(null);
+    if (walkPanel?.seedName === name) setWalkPanel(null);
   };
 
   // Changing settings reverts the key to the preview render until it's re-rendered
@@ -394,6 +410,126 @@ export default function App() {
     const token = env.sampleToken(name);
     try { await navigator.clipboard.writeText(token); flash(`Copied ${token}`); }
     catch { flash(`Type: ${token}`); }
+  };
+
+  // --- walks: a path of sounds pinned into the kit as one block (lib/walks.js) ---
+  // Kit entries that belong to a walk carry `walk: { id, step, of, mode, … }`. They
+  // are ordinary kit entries to every other consumer (samples map, save, snapshots,
+  // stems); only the chip row groups them.
+  const walkGroups = (() => {
+    const map = new Map();
+    for (const k of kit) {
+      if (!k.walk?.id) continue;
+      if (!map.has(k.walk.id)) map.set(k.walk.id, { id: k.walk.id, ...k.walk, entries: [] });
+      map.get(k.walk.id).entries.push(k);
+    }
+    return map;
+  })();
+
+  // A kit entry as the sound object the walk code and the audition path expect.
+  // previewUrl stays the PERSISTABLE url; playUrl may be a blob from an on-demand
+  // render, which must never be written back into a saved kit.
+  const kitEntryAsSound = (k) => ({
+    id: k.soundId, name: k.name, label: k.label || k.name,
+    previewUrl: k.previewUrl ?? null, playUrl: k.url || null,
+    duration: k.duration ?? null, evoRunId: k.evoRunId || null,
+  });
+
+  const openWalk = (next) => { setSettingsFor(null); setWalkPanel(next); };
+
+  const playSequence = (key, soundsList) => {
+    if (auditionId === key) { stopAudition(); setAuditionId(null); setWalkStep(null); return; }
+    // Steps still waiting on a render have nothing to play; keep the indices of
+    // the ones that do so the highlight follows the right thumbnail.
+    const playable = soundsList
+      .map((s, i) => ({ i, url: s.playUrl || s.url || s.previewUrl }))
+      .filter((x) => x.url);
+    if (!playable.length) { flash('Nothing to hear yet — these sounds have no preview until they are added and rendered'); return; }
+    playAuditionSequence(playable.map((x) => x.url), {
+      onStep: (n) => { setAuditionId(key); setWalkStep(playable[n].i); },
+      onEnded: () => { setAuditionId(null); setWalkStep(null); },
+    }).catch((e) => { setAuditionId(null); setWalkStep(null); flash(`Could not play: ${(e.message || '').slice(0, 120)}`); });
+  };
+
+  const isBlankBuffer = (code) => {
+    const body = String(code || '').split('\n').filter((l) => l.trim() && !l.trim().startsWith('//')).join('\n').trim();
+    return !body || body === 'silence';
+  };
+
+  // Write a walk's pattern into the editor: over the selection if there is one,
+  // otherwise as a new last expression (which is the one that sounds).
+  const insertWalkCode = (names, description, layout, { afterKit }) => {
+    if (!env.walkSnippet) return false;
+    const { comment, code } = env.walkSnippet({ names, description, layout });
+    const pad = padRef.current;
+    const sel = pad?.getSelection?.();
+    if (sel) {
+      setSelection(pad.replaceSelection(code) || null);
+    } else {
+      const cur = pad?.getCode?.() ?? '';
+      const block = `${comment}\n${code}`;
+      pad?.setCode(isBlankBuffer(cur) ? block : `${cur.trimEnd()}\n\n${block}`);
+    }
+    pendingLabelRef.current = `walk · ${description}`;
+    if (afterKit) playAfterKitRef.current = true; // new names: wait for the kit to commit
+    else pad?.play();
+    return true;
+  };
+
+  // Pin a resolved path into the kit. With `replaceId` the walk keeps its names, so
+  // code that already plays it picks up the re-rolled sounds without an edit.
+  const commitWalk = ({ path, mode, targetLabel, rngSeed, layout, insert }, { seed, replaceId }) => {
+    const old = replaceId ? kit.filter((k) => k.walk?.id === replaceId) : [];
+    const oldNames = new Set(old.map((k) => k.name));
+    const taken = new Set([
+      ...kit.filter((k) => !oldNames.has(k.name)).map((k) => k.name),
+      ...instruments.map((i) => i.name),
+    ]);
+    const names = walkNames(old[0]?.name || seed.name || api.slugifySampleName(seed.label), path.length, taken);
+    const id = replaceId || `w${Date.now().toString(36)}`;
+    // The name the walk started from, kept across re-rolls so the description
+    // keeps saying "from kick" rather than "from kick_w1".
+    const seedName = old[0]?.walk?.seedName || seed.name || seed.label;
+    const description = describeWalk({ mode, seedLabel: seedName, targetLabel, count: path.length });
+    const seedStep = Math.max(0, path.findIndex((s) => s.id === seed.id));
+    const entries = path.map((s, i) => ({
+      name: names[i],
+      soundId: s.id,
+      evoRunId: getEvoRunId(s),
+      previewUrl: s.previewUrl || null,
+      url: s.previewUrl || null,
+      duration: s.duration ?? null,
+      label: s.label || names[i],
+      settings: null,
+      rendering: false,
+      walk: { id, step: i, of: path.length, mode, seedStep, seedName, targetLabel: targetLabel || null, rngSeed, description },
+    }));
+    setKit((prev) => {
+      const at = prev.findIndex((k) => k.walk?.id === id);
+      const rest = prev.filter((k) => k.walk?.id !== id);
+      if (at < 0) return [...rest, ...entries];
+      return [...rest.slice(0, at), ...entries, ...rest.slice(at)]; // keep the block where it was
+    });
+    setWalkPanel({ groupId: id });
+    const inserted = insert && insertWalkCode(names, description, layout, { afterKit: true });
+    flash(inserted ? `Walk pinned and inserted: ${description}` : `Walk pinned as ${names[0]} … ${names[names.length - 1]}`, 5000);
+    // Sounds without a pre-rendered preview render on demand — one at a time, so a
+    // 16-step walk doesn't put 16 renders on the shared render server at once.
+    (async () => {
+      for (const e of entries) if (!e.previewUrl) await renderKitEntry(e);
+    })();
+  };
+
+  const removeWalk = (id) => {
+    setKit((prev) => prev.filter((k) => k.walk?.id !== id));
+    if (walkPanel?.groupId === id) setWalkPanel(null);
+  };
+
+  const copyWalk = async (group) => {
+    const names = group.entries.map((k) => k.name);
+    const text = env.walkSnippet ? env.walkSnippet({ names, description: group.description, layout: 'cycle' }).code : names.join(' ');
+    try { await navigator.clipboard.writeText(text); flash(`Copied ${text.slice(0, 60)}${text.length > 60 ? '…' : ''}`); }
+    catch { flash(`Type: ${text}`); }
   };
 
   // --- instruments (Faust) ---
@@ -1042,6 +1178,31 @@ export default function App() {
 
   const openEntry = kit.find((k) => k.name === settingsFor) || null;
 
+  // What the walk panel is showing: a fresh walk from a kit sound, or a pinned one.
+  const walkView = (() => {
+    if (!walkPanel) return null;
+    let seed = null;
+    let group = null;
+    if (walkPanel.groupId) {
+      const g = walkGroups.get(walkPanel.groupId);
+      if (!g) return null;
+      const soundsList = g.entries.map(kitEntryAsSound);
+      const at = Math.min(g.seedStep ?? 0, soundsList.length - 1);
+      seed = { ...soundsList[at], name: g.seedName || soundsList[at].name };
+      group = { id: g.id, mode: g.mode, targetLabel: g.targetLabel, rngSeed: g.rngSeed, sounds: soundsList };
+    } else {
+      const k = kit.find((e) => e.name === walkPanel.seedName);
+      if (!k) return null;
+      seed = kitEntryAsSound(k);
+    }
+    // Somewhere to walk TOWARD: the other single sounds in the kit, once each.
+    const seen = new Set([seed.id]);
+    const targets = kit
+      .filter((k) => !k.walk?.id && !seen.has(k.soundId) && seen.add(k.soundId))
+      .map(kitEntryAsSound);
+    return { seed, group, targets };
+  })();
+
   return (
     <div className="app">
       <header className="topbar">
@@ -1212,11 +1373,30 @@ export default function App() {
           <div className="kit">
             <div className="kit-head">
               <span>Kit ({kit.length}){instruments.length > 0 && ` · Instruments (${instruments.length})`}</span>
-              <span className="muted small">click a name to copy · ⚙ for render settings</span>
+              <span className="muted small">click a name to copy · ⚙ for render settings · ⤳ to walk from a sound</span>
             </div>
             <div className="kit-chips">
               {kit.length === 0 && <span className="muted">Add sounds to use them in your code.</span>}
               {kit.map((k) => {
+                if (k.walk?.id) {
+                  // A walk shows as ONE block, at the position of its first step.
+                  const g = walkGroups.get(k.walk.id);
+                  if (!g || g.entries[0] !== k) return null;
+                  const key = `walk:${g.id}`;
+                  const waiting = g.entries.filter((e) => !e.url).length;
+                  return (
+                    <span className={walkPanel?.groupId === g.id ? 'chip walk-chip open' : 'chip walk-chip'} key={key}>
+                      <button className="chip-x walk-chip-play" title="Hear the walk, one sound after another"
+                        onClick={() => playSequence(key, g.entries)}>{auditionId === key ? '❚❚' : '▶'}</button>
+                      <button className="chip-name" title={`${g.description}\n\nClick to copy its pattern`} onClick={() => copyWalk(g)}>
+                        {waiting ? '⋯ ' : ''}⤳ {g.entries[0].name} … {g.entries.length}
+                      </button>
+                      <button className="chip-x" title="Open this walk: see it, re-roll it, insert its pattern"
+                        onClick={() => openWalk(walkPanel?.groupId === g.id ? null : { groupId: g.id })}>▤</button>
+                      <button className="chip-x" title="Remove the whole walk" onClick={() => removeWalk(g.id)}>×</button>
+                    </span>
+                  );
+                }
                 const custom = !isDefaultSettings(k.settings);
                 const marker = k.rendering ? '⋯ ' : !k.url ? '○ ' : custom ? '● ' : '';
                 return (
@@ -1225,7 +1405,9 @@ export default function App() {
                       {marker}{k.name}
                     </button>
                     <button className="chip-x" title="Fit this sound into the pattern (AI)" disabled={aiBusy} onClick={() => fitSoundIn(k)}>✦</button>
-                    <button className="chip-x" title="Render settings" onClick={() => setSettingsFor(settingsFor === k.name ? null : k.name)}>⚙</button>
+                    <button className="chip-x" title="Walk from this sound: a path of sounds through timbre space or its lineage"
+                      onClick={() => openWalk(walkPanel?.seedName === k.name ? null : { seedName: k.name })}>⤳</button>
+                    <button className="chip-x" title="Render settings" onClick={() => { setWalkPanel(null); setSettingsFor(settingsFor === k.name ? null : k.name); }}>⚙</button>
                     <button className="chip-x" title="Remove" onClick={() => removeFromKit(k.name)}>×</button>
                   </span>
                 );
@@ -1269,6 +1451,28 @@ export default function App() {
                   );
                 })}
               </div>
+            )}
+
+            {walkView && (
+              <WalkPanel
+                seed={walkView.seed}
+                group={walkView.group}
+                targets={walkView.targets}
+                encoder={encoder}
+                canInsert={!!env.walkSnippet}
+                envLabel={env.label}
+                auditionId={auditionId}
+                playingKey={typeof auditionId === 'string' && auditionId.startsWith('walk:') ? auditionId : null}
+                playingStep={walkStep}
+                onAuditionSound={(s) => audition(s.playUrl ? { ...s, previewUrl: s.playUrl } : s)}
+                onPlaySequence={playSequence}
+                onCommit={(res) => commitWalk(res, { seed: walkView.seed, replaceId: walkView.group?.id || null })}
+                onInsertExisting={(layout) => {
+                  const g = walkGroups.get(walkView.group.id);
+                  if (g) insertWalkCode(g.entries.map((e) => e.name), g.description, layout, { afterKit: false });
+                }}
+                onClose={() => setWalkPanel(null)}
+              />
             )}
 
             {openEntry && (
@@ -1346,7 +1550,19 @@ export default function App() {
           {/* Both pads stay mounted once created; the tabs only change which is
               visible. Csound mounts on first use — see the lazy import up top. */}
           <div style={{ display: environmentId === 'strudel' ? 'block' : 'none' }}>
-            <StrudelPad ref={strudelPadRef} getKitMap={getKitMap} {...padEvents('strudel')} />
+            <StrudelPad
+              ref={strudelPadRef}
+              getKitMap={getKitMap}
+              kit={kit}
+              onAuditionName={(name) => {
+                // A sound block's picture was clicked (components/BlocksView.jsx).
+                const k = kit.find((e) => e.name === name);
+                if (!k) return;
+                const snd = kitEntryAsSound(k);
+                audition(snd.playUrl ? { ...snd, previewUrl: snd.playUrl } : snd);
+              }}
+              {...padEvents('strudel')}
+            />
             <RackVizPanel strudelRef={strudelPadRef} />
           </div>
           {csoundLoaded && (

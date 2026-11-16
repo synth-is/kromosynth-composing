@@ -1,6 +1,13 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import '@strudel/repl';
 import { registerFaustInstrumentsInto } from '../lib/faustInstruments.js';
+import BlocksView from './BlocksView.jsx';
+
+const VIEW_KEY = 'composing.strudelView';
+const VIEWS = [['text', 'Text'], ['blocks', 'Blocks'], ['both', 'Both']];
+function loadView() {
+  try { const v = localStorage.getItem(VIEW_KEY); return VIEWS.some(([id]) => id === v) ? v : 'text'; } catch { return 'text'; }
+}
 
 /**
  * Wraps Strudel's <strudel-editor> web component (from @strudel/repl).
@@ -19,12 +26,25 @@ import { registerFaustInstrumentsInto } from '../lib/faustInstruments.js';
  *
  * Imperative handle: { getCode, setCode, play, stop, isReady, getCps }.
  */
-const StrudelPad = forwardRef(function StrudelPad({ initialCode = '', getKitMap, onEval, onReady, onSelectionChange }, ref) {
+const StrudelPad = forwardRef(function StrudelPad({ initialCode = '', getKitMap, kit, onAuditionName, onEval, onReady, onSelectionChange }, ref) {
   const containerRef = useRef(null);
   const elRef = useRef(null);
   const readyRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [ready, setReady] = useState(false);
+  // Text, blocks, or both side by side — two views of the one buffer (see
+  // BlocksView.jsx). The text editor stays mounted in every view; "blocks" only
+  // hides it, so setCode/getCode keep working and the text stays the source of truth.
+  const [view, setView] = useState(loadView);
+  const [live, setLive] = useState(true); // re-run the pattern as blocks change, while playing
+  const playingRef = useRef(false);
+  const liveTimer = useRef(null);
+  const chooseView = (v) => {
+    setView(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ }
+    // CodeMirror measured itself while hidden; let it re-measure once it's back.
+    if (v !== 'blocks') setTimeout(() => { try { elRef.current?.editor?.editor?.requestMeasure?.(); } catch { /* ignore */ } }, 0);
+  };
 
   // Read the current CodeMirror selection (el.editor.editor is the CM6 EditorView).
   const readSelection = () => {
@@ -160,6 +180,7 @@ const StrudelPad = forwardRef(function StrudelPad({ initialCode = '', getKitMap,
       await editor.repl.evaluate(full);
       editor.repl.start?.();
       setIsPlaying(true);
+      playingRef.current = true;
       onEval?.(editor.code || '');
     } catch (err) {
       console.error('[StrudelPad] evaluate failed:', err);
@@ -174,6 +195,7 @@ const StrudelPad = forwardRef(function StrudelPad({ initialCode = '', getKitMap,
       editor.repl.hush?.();
     } catch { /* ignore */ }
     setIsPlaying(false);
+    playingRef.current = false;
   };
 
   useImperativeHandle(ref, () => ({
@@ -271,14 +293,45 @@ const StrudelPad = forwardRef(function StrudelPad({ initialCode = '', getKitMap,
     },
   }));
 
+  // A block edit just rewrote the text. If the pattern is playing, re-run it so
+  // the change is heard — after a short pause, so a flurry of edits is one re-run.
+  const onBlocksEdited = () => {
+    if (!live || !playingRef.current) return;
+    clearTimeout(liveTimer.current);
+    liveTimer.current = setTimeout(() => { if (playingRef.current) doPlay(); }, 350);
+  };
+
   return (
     <div className="pad">
       <div className="pad-toolbar">
         <button className="btn btn-play" onClick={doPlay} disabled={!ready}>▶ Play</button>
         <button className="btn btn-stop" onClick={doStop} disabled={!ready}>■ Stop</button>
         <span className="pad-status">{!ready ? 'loading Strudel…' : isPlaying ? 'playing' : 'ready'}</span>
+        <span className="spacer" />
+        {view !== 'text' && (
+          <label className="pad-live" title="While the pattern is playing, re-run it whenever a block changes">
+            <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> hear block edits
+          </label>
+        )}
+        <div className="view-switch" role="tablist" aria-label="How to show the pattern">
+          {VIEWS.map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={view === id} className={view === id ? 'view-tab active' : 'view-tab'}
+              title={id === 'text' ? 'The pattern as Strudel code' : id === 'blocks' ? 'The same pattern as blocks' : 'Code and blocks side by side — edit either'}
+              onClick={() => chooseView(id)}>{label}</button>
+          ))}
+        </div>
       </div>
-      <div ref={containerRef} className="pad-editor" />
+      <div className={`pad-body view-${view}`}>
+        <div ref={containerRef} className="pad-editor" />
+        <BlocksView
+          visible={view !== 'text' && ready}
+          getCode={() => elRef.current?.editor?.code ?? ''}
+          setCode={(code) => { try { elRef.current?.editor?.setCode(code); } catch (err) { console.error('[StrudelPad] blocks setCode failed:', err); } }}
+          kit={kit}
+          onAudition={onAuditionName}
+          onEdited={onBlocksEdited}
+        />
+      </div>
     </div>
   );
 });

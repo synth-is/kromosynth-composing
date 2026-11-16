@@ -94,7 +94,28 @@ body {
 .pad { flex: 1; display: flex; flex-direction: column; min-height: 300px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel); }
 .pad-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--panel-2); border-bottom: 1px solid var(--border); }
 .pad-status { color: var(--muted); font-size: 12px; margin-left: 4px; }
-.pad-editor { flex: 1; min-height: 240px; }
+.pad-editor { flex: 1; min-height: 240px; min-width: 0; }
+/* text / blocks / both — two views of the one Strudel buffer (components/BlocksView.jsx) */
+.pad-body { flex: 1; display: flex; min-height: 240px; min-width: 0; }
+.pad-body.view-blocks .pad-editor { display: none; }
+.pad-body.view-both .pad-editor { flex: 1 1 42%; }
+.pad-body.view-both .blocks-view { flex: 1 1 58%; border-left: 1px solid var(--border); }
+.view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.view-tab { background: transparent; border: none; border-left: 1px solid var(--border); color: var(--muted); padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.view-tab:first-child { border-left: none; }
+.view-tab:hover { color: var(--text); }
+.view-tab.active { background: #10202b; color: var(--accent-2); }
+.pad-live { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; cursor: pointer; }
+.pad-live input { accent-color: var(--accent-2); }
+.blocks-view { flex: 1; flex-direction: column; min-width: 0; min-height: 460px; }
+.blocks-status { padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.blocks-status.paused { color: #fbbf24; background: #2a2210; border-bottom-color: #5a4612; }
+.blocks-stage { position: relative; flex: 1; min-height: 420px; }
+.blocks-host { position: absolute; inset: 0; }
+.blocks-veil { position: absolute; inset: 0; background: rgba(15, 17, 23, 0.6); cursor: not-allowed; z-index: 30; }
+.blocks-host .blocklyToolboxCategoryLabel, .blocks-host .blocklyTreeLabel { font-size: 13px; }
+/* Blockly's own dropdowns and text editors are appended to <body>, above the app. */
+.blocklyWidgetDiv, .blocklyDropDownDiv, .blocklyTooltipDiv { z-index: 60; }
 
 /* misc */
 .muted { color: var(--muted); }
@@ -151,6 +172,37 @@ body {
 .settings-grid { display: flex; gap: 12px; flex-wrap: wrap; }
 .settings-grid .field { margin-bottom: 0; min-width: 120px; }
 .settings-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+
+/* walks: a path of sounds as one block (lib/walks.js, components/WalkPanel.jsx) */
+.chip.walk-chip { border-color: #2d4a5c; }
+.chip.walk-chip.open { border-color: var(--accent-2); }
+.chip.walk-chip .chip-name { color: var(--accent-2); }
+.chip.walk-chip .chip-name:hover { background: #10202b; }
+.chip-x.walk-chip-play { border-left: none; border-right: 1px solid var(--border); color: var(--accent-2); }
+.chip-x.walk-chip-play:hover { color: var(--accent); }
+.walk-modes { display: flex; flex-wrap: wrap; gap: 4px; }
+.walk-mode { background: var(--panel); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.walk-mode:hover { border-color: var(--accent-2); }
+.walk-mode.active { border-color: var(--accent-2); color: var(--accent-2); background: #10202b; }
+.walk-summary { margin: 10px 0 6px; }
+.walk-strip { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+.walk-step {
+  position: relative; flex: 1 0 64px; max-width: 120px; height: 56px; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px; overflow: hidden;
+  background: #0b0e14; cursor: pointer;
+}
+.walk-step:hover { border-color: var(--accent-2); }
+.walk-step.playing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.walk-step-img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0.92; }
+.walk-step-img.ph { background: linear-gradient(90deg, #10141c, #171c26); }
+.walk-step-img.ph.loading { animation: specpulse 1.2s ease-in-out infinite; }
+.walk-step-n {
+  position: absolute; left: 4px; bottom: 4px; font-size: 11px; color: #fff;
+  background: rgba(0, 0, 0, 0.6); border-radius: 4px; padding: 1px 5px; pointer-events: none;
+}
+.walk-step.seed .walk-step-n { color: var(--accent); }
+.walk-step.playing .walk-step-n { background: var(--accent); color: #04240f; }
+.walk-error { margin-top: 8px; color: #fbbf24; }
 
 /* trajectory */
 .trajectory { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
@@ -272,6 +324,8 @@ body {
 
   .pad { min-height: 60vh; }        /* give the editor real height once stacked */
   .pad-editor { min-height: 320px; }
+  .pad-body.view-both { flex-direction: column; }
+  .pad-body.view-both .blocks-view { border-left: none; border-top: 1px solid var(--border); }
 
   .selbar-cat { min-width: 0; width: 100%; }   /* category label on its own line */
 }

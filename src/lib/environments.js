@@ -15,6 +15,7 @@
  *   maxTokens           -> optional: output ceiling for AI edits in this language
  *   pickSurprise(opts)  -> optional: an unfamiliar technique to ask the AI to weave in
  *   renderOffline(opts)  -> optional: non-realtime bounce to WAV bytes
+ *   walkSnippet(opts)   -> optional: a walk (lib/walks.js) as code, { comment, code }
  *
  * `bounceUnits` exists because the range is not universal: Strudel thinks in
  * CYCLES, Csound in SECONDS. The Bounce dialog asks the environment rather than
@@ -116,6 +117,24 @@ const strudel = {
   tip: 'Only the last expression plays. Select part of your code to transform it, or open Concepts to browse what\u2019s possible.',
 
   sampleToken: (name) => `s("${name}")`,
+
+  // A walk as a pattern. The names are kit entries pinned to concrete sounds, so
+  // this plays the same every time. Returned in two parts because the comment only
+  // belongs when the snippet lands on its own lines — replacing a selection in the
+  // middle of an expression wants the bare code.
+  walkSnippet: ({ names, description, layout = 'cycle' }) => {
+    const seq = names.join(' ');
+    if (layout === 'bar') {
+      return {
+        comment: `// Walk: ${description}.\n// All ${names.length} sounds share one cycle. Add .slow(2) to stretch it out,\n// or wrap the names in < > to step through them one per cycle.`,
+        code: `s("${seq}")`,
+      };
+    }
+    return {
+      comment: `// Walk: ${description}.\n// < > steps through the ${names.length} sounds one per cycle. Add .fast(2) to move quicker,\n// or remove the < > to hear the whole walk inside every cycle.`,
+      code: `s("<${seq}>")`,
+    };
+  },
 
   hints: (kit) => {
     const a = kit[0]?.name || 'sound1';

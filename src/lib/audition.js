@@ -121,3 +121,22 @@ export async function playAudition(url, { onEnded } = {}) {
 export function forgetAuditionBuffer(url) {
   bufferCache.delete(url);
 }
+
+/**
+ * Play several URLs one after another (a walk), through the same click-free path.
+ * `onStep(i)` fires as each one starts; `onEnded` when the last finishes on its own.
+ * Any other audition (or stopAudition) interrupts the sequence: playAudition's
+ * onEnded only fires on a natural end, so an interrupted sequence simply stops.
+ */
+export async function playAuditionSequence(urls, { onStep, onEnded } = {}) {
+  const list = (urls || []).filter(Boolean);
+  if (!list.length) return false;
+  const playAt = async (i) => {
+    const ok = await playAudition(list[i], {
+      onEnded: () => { if (i + 1 < list.length) playAt(i + 1); else onEnded?.(); },
+    });
+    if (ok) onStep?.(i);
+    return ok;
+  };
+  return playAt(0);
+}

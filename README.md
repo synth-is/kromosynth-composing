@@ -31,6 +31,12 @@ Working end to end with Strudel.
   like any sound.
 - Audition previews, add sounds to a **kit** (each becomes a Strudel `s("name")`).
 - Write/run patterns in an embedded Strudel editor.
+- **Blocks**: see and edit the Strudel pattern as Blockly blocks, switching between text,
+  blocks, or both side by side. The text stays the source of truth; kit sounds are blocks
+  with their spectrogram. See `docs/BLOCKS.md`.
+- **Walks**: turn one kit sound into a pinned path of sounds, through timbre space (a
+  gradual drift, or a morph toward another kit sound) or through its lineage (ancestors or
+  descendants), and play it as a pattern. See `docs/WALKS.md`.
 - **Per-sound render settings** (duration, pitch, velocity), rendered on demand when a
   preview is not enough. Render mode can be chosen in the header, with server and browser
   options where available. See “Render modes” in `docs/RUNNING.md`.
@@ -114,16 +120,22 @@ in places), set `VITE_RECOMMEND_SERVICE_URL` to match the instance you're actual
 src/
   lib/api.js               backends: config, auth, sound listings, search, sequences
   lib/concepts.js          concept library behind the palette, transforms, and explanations
+  lib/walks.js             walks: a path of sounds through timbre space or lineage
+  lib/blocks/              the block view: mini-notation and Strudel-subset parsers, Blockly glue
   lib/environments.js      per-language interface (docs, hints, starters, offline render)
   lib/offlineRender.js     offline bounce to WAV
   lib/llm.js               bring-your-own-endpoint AI editing
   lib/ableton.js           payloads for the Ableton Live extension
   components/StrudelPad.jsx  <strudel-editor> wrapper, kit-aware play/stop, selection API
+  components/WalkPanel.jsx   the walk panel and its spectrogram strip
+  components/BlocksView.jsx  the Blockly workspace, kept in step with the text
   App.jsx                  UI: browser, kit, trajectory, learning surfaces, save/open
 docs/
   ABLETON_BRIDGE.md        stems and bounce paths into Live
   AI_EDIT_PLAN.md          AI editing design, providers, and how the reference stays current
   SAMPLE_MAP_MANIFEST.md   manifest format and rollout plan
+  BLOCKS.md                the block view: the subset, the two-way rule, how to grow it
+  WALKS.md                 walks: modes, decisions, limits
 ```
 
 ## Licence
@@ -134,4 +146,5 @@ Licensed under the GNU Affero General Public License, version 3 or later. See
 [`LICENSE`](LICENSE), or <https://www.gnu.org/licenses/>.
 
 Embeds [Strudel](https://strudel.cc) (`@strudel/repl`, `@strudel/webaudio`),
-AGPL-3.0-or-later.
+AGPL-3.0-or-later. The block view uses
+[Blockly](https://developers.google.com/blockly) (Apache-2.0).

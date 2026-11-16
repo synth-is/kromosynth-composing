@@ -100,6 +100,49 @@ const faustTemplatesPlugin = {
   },
 };
 
+// Blockly's few media files (cursors, the sprite sheet) for the block view. Blockly
+// takes ONE base path for them, and its default is a Google-hosted URL; serving the
+// copy in node_modules keeps the page from calling out. Dev: read on demand. Build:
+// copied into the build's real output directory (not a hardcoded dist/).
+const BLOCKLY_MEDIA_DIR = path.resolve(__dirname, 'node_modules/blockly/media');
+const BLOCKLY_MEDIA_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.gif': 'image/gif', '.cur': 'image/x-icon', '.mp3': 'audio/mpeg' };
+let blocklyMediaOutDir = null;
+const blocklyMediaPlugin = {
+  name: 'serve-blockly-media',
+  configResolved(config) {
+    blocklyMediaOutDir = path.resolve(config.root, config.build.outDir, 'vendor/blockly-media');
+  },
+  configureServer(server) {
+    server.middlewares.use('/vendor/blockly-media', (req, res, next) => {
+      const fileName = path.basename((req.url || '').split('?')[0]);
+      const type = BLOCKLY_MEDIA_TYPES[path.extname(fileName)];
+      if (!type) return next();
+      try {
+        res.setHeader('Content-Type', type);
+        res.setHeader('Cache-Control', 'max-age=86400');
+        res.end(fs.readFileSync(path.join(BLOCKLY_MEDIA_DIR, fileName)));
+      } catch {
+        res.statusCode = 404;
+        res.end(`Blockly media not found: ${fileName}`);
+      }
+    });
+  },
+  async closeBundle() {
+    try {
+      await fsp.mkdir(blocklyMediaOutDir, { recursive: true });
+      let copied = 0;
+      for (const f of await fsp.readdir(BLOCKLY_MEDIA_DIR)) {
+        if (!BLOCKLY_MEDIA_TYPES[path.extname(f)] || f.endsWith('.mp3')) continue; // sounds are off
+        await fsp.copyFile(path.join(BLOCKLY_MEDIA_DIR, f), path.join(blocklyMediaOutDir, f));
+        copied++;
+      }
+      console.log(`[serve-blockly-media] copied ${copied} file(s) to ${path.relative(__dirname, blocklyMediaOutDir)}/`);
+    } catch (e) {
+      console.warn(`[serve-blockly-media] skip build-time copy: ${e.message}`);
+    }
+  },
+};
+
 // Keep the Node-only Dawn binding (`webgpu` npm package) out of the browser bundle.
 // kromosynth's webgpu-backend.js guards it behind import(/* @vite-ignore */ 'webgpu'),
 // but — same story as faustwasm — the hint isn't honoured for an importer outside the
@@ -120,7 +163,7 @@ const webgpuNodeBindingPlugin = {
 // Backend URLs come from VITE_* env vars (see .env.example); the app falls back
 // to localhost service ports so it runs with zero config against a local stack.
 export default defineConfig({
-  plugins: [react(), faustWasmPlugin, faustTemplatesPlugin, webgpuNodeBindingPlugin],
+  plugins: [react(), faustWasmPlugin, faustTemplatesPlugin, blocklyMediaPlugin, webgpuNodeBindingPlugin],
   assetsInclude: ['**/*.wasm'],
   define: {
     // kromosynth's dependency graph reaches for `global` in a few places.

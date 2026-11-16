@@ -21,6 +21,8 @@ export function makeSnapshot(code, kit, label = '') {
       previewUrl: k.previewUrl,
       duration: k.duration ?? null,
       settings: k.settings || null,
+      label: k.label ?? null,
+      walk: k.walk || null, // keeps a walk's steps grouped as one block on replay
     })),
     label,
   };

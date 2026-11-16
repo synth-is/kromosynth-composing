@@ -327,6 +327,48 @@ export function similarToSound(soundId, opts) {
   return embeddingSearch({ kind: 'sound', soundId }, opts);
 }
 
+/**
+ * One sound by id, normalised like a listing entry. Used to resolve the bare
+ * {id, name, class} nodes the tree endpoints return into playable kit entries
+ * (preview URL, duration, run id). Public endpoint.
+ */
+export async function fetchSound(soundId) {
+  const res = await fetch(`${RECOMMEND_URL}/api/sounds/${encodeURIComponent(soundId)}`);
+  if (!res.ok) throw new Error(`Sound ${soundId}: HTTP ${res.status}`);
+  const data = await res.json().catch(() => ({}));
+  if (data && data.success === false) throw new Error(data.error || 'Sound lookup failed');
+  const node = data?.data?.sound || data?.data || null;
+  return node && node.id ? normalizeSound(node) : null;
+}
+
+/**
+ * One step in the evolutionary tree around a sound: its parents, children and
+ * siblings as bare nodes ({id, name, class, sound_type, generation_number}).
+ * Public endpoint; only sounds with a node in the community graph are reachable.
+ */
+export async function fetchNeighborhood(soundId, { depth = 1 } = {}) {
+  const params = new URLSearchParams({ depth: String(depth), childrenLimit: '50', siblingsLimit: '0' });
+  const res = await fetch(`${RECOMMEND_URL}/api/community/tree/neighborhood/${encodeURIComponent(soundId)}?${params}`);
+  if (res.status === 404) return { center: null, parents: [], children: [], siblings: [] };
+  if (!res.ok) throw new Error(`Neighborhood ${soundId}: HTTP ${res.status}`);
+  const data = await res.json().catch(() => ({}));
+  if (data && data.success === false) throw new Error(data.error || 'Neighborhood lookup failed');
+  const d = data?.data || {};
+  return { center: d.center || null, parents: d.parents || [], children: d.children || [], siblings: d.siblings || [] };
+}
+
+/**
+ * The data a walk (lib/walks.js) needs, bound to the live backends. `encoder`
+ * picks the embedding space the behaviour-space walks move through.
+ */
+export function walkFetchers({ encoder = 'clap' } = {}) {
+  return {
+    neighbours: (id, topK = 24) => similarToSound(id, { encoder, topK }),
+    neighborhood: (id) => fetchNeighborhood(id, { depth: 1 }),
+    sound: (id) => fetchSound(id),
+  };
+}
+
 async function fetchGraph(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
