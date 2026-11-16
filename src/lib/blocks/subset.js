@@ -24,6 +24,7 @@
  *                "…" or `…`                                 a mini-notation string
  *                '…'                                        a plain string
  *                2, -1, 1/8                                 a number
+ *                true, false, null                          a fixed value
  *                x => x.fast(2)                             a one-parameter function
  *                                                           whose body is a chain on it
  *                { cutoff: 800, 'fx/size': "<.2 .6>" }      named settings: plain keys,
@@ -49,6 +50,8 @@ export const PLAY_LABELS = ['$', '_$'];
 /** Functions/methods whose string argument names SOUNDS (so atoms are kit sounds). */
 export const SOUND_FNS = new Set(['s', 'sound']);
 export const MAX_METHOD_ARGS = 4;
+/** Values written as a bare word that are not names: on, off, and "nothing". */
+export const FIXED_VALUES = ['true', 'false', 'null'];
 
 class Unsupported extends Error {
   constructor(reason, node) { super(reason); this.pos = node?.start ?? 0; }
@@ -167,7 +170,7 @@ function convStatement(node, src) {
 }
 
 /** Values a method can be called on. Numbers, plain strings, functions and settings are not. */
-const canChain = (e) => e.kind !== 'num' && e.kind !== 'str' && e.kind !== 'fn' && e.kind !== 'obj';
+const canChain = (e) => e.kind !== 'num' && e.kind !== 'str' && e.kind !== 'fn' && e.kind !== 'obj' && e.kind !== 'lit';
 
 function isNumeric(node) {
   if (node.type === 'Literal') return typeof node.value === 'number';
@@ -192,7 +195,7 @@ function convExpr(node, src) {
   const base = convBase(cur, src);
   if (chain.length) {
     if (!canChain(base)) {
-      throw new Unsupported('a method call on a number, plain string, function or { … }', node);
+      throw new Unsupported('a method call on a number, plain string, true / false, function or { … }', node);
     }
     base.chain = chain;
   }
@@ -203,6 +206,7 @@ function convBase(node, src) {
   if (isNumeric(node)) return { kind: 'num', text: src.slice(node.start, node.end) };
   switch (node.type) {
     case 'Literal': {
+      if (FIXED_VALUES.includes(node.raw)) return { kind: 'lit', text: node.raw };
       if (typeof node.value !== 'string') throw new Unsupported(`the value ${node.raw}`, node);
       return node.raw[0] === "'" ? { kind: 'str', text: node.value } : { kind: 'mini', text: node.value };
     }
@@ -267,13 +271,14 @@ function quotePlain(text) {
 
 const printKey = (key) => (/^[A-Za-z_$][\w$]*$/.test(key) ? key : quotePlain(key));
 
-const isSimple = (e) => !e.chain?.length && (e.kind === 'num' || e.kind === 'str' || e.kind === 'ident' || e.kind === 'mini');
+const isSimple = (e) => !e.chain?.length && (e.kind === 'num' || e.kind === 'str' || e.kind === 'lit' || e.kind === 'ident' || e.kind === 'mini');
 
 export function printExpr(e, ind = '') {
   let base;
   switch (e.kind) {
     case 'num': return String(e.text).trim() || '0';
     case 'str': return quotePlain(e.text);
+    case 'lit': return FIXED_VALUES.includes(e.text) ? e.text : 'null';
     case 'fn': return `${e.param} => ${e.param}${(e.chain || []).map((m) => printMethod(m, ind)).join('')}`;
     case 'obj': {
       const props = e.props || [];

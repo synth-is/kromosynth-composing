@@ -37,6 +37,7 @@ never heard of still round-trips; it just shows its own name.
 | `{ cutoff: 800, 'fx/size': "<.2 .6>" }` | `{ }` settings, with one "name : value" block stacked inside per setting |
 | `silence` `sine` `rev` … | a name |
 | `2` `-1` `1/8` · `'text'` | a number · plain text |
+| `true` `false` `null` | a fixed value, chosen from a dropdown |
 | `"…"` or `` `…` `` | the mini-notation, as nested blocks (below) |
 
 Mini-notation is where blocks help most, because it makes the rhythm's tree visible:
@@ -55,10 +56,51 @@ Mini-notation is where blocks help most, because it makes the rhythm's tree visi
 A string outside that (polymeter `{ }`, random choice `|`, a comma inside `< >`) becomes
 **one "pattern text" block**. That is a fallback for a single string and pauses nothing.
 
-**Pauses the link**, each reported by name and line: variables, function definitions,
-list arguments (`[1, 2]`), `await`, property access without a call, labels other than
-`$:` and `_$:`, functions that are not `x => x.something()`, and syntax errors while you
-type.
+### What pauses the link
+
+Each of these pauses the blocks and is reported with its line. The text still plays. The
+right-hand column is the reason the banner shows.
+
+| In text | Banner says |
+| --- | --- |
+| `const x = …` / `let x = …` | variables (const / let) |
+| `function f() { … }`, also as an argument | function definitions |
+| `arrange([4, "bd"], [2, "hh"])`, `.pick(["a", "b"])` | lists ([ … ]) |
+| `await samples(…)` | await |
+| `s("bd").foo` with no call | property access without a call |
+| `d1: s("bd")` | the label "d1:" (only $: and _$: are in blocks) |
+| `x => { return x }`, `(a, b) => a`, `async x => …` | functions other than x => x.something() |
+| `x => y.fast(2)` | a function whose body is not a chain on its parameter |
+| `.adsr(1, 2, 3, 4, 5)` | .adsr() with more than 4 arguments |
+| `` s(`bd ${x}`) `` | strings with ${ } in them |
+| `.x(/re/)`, `.x(10n)` | the value /re/, the value 10n |
+| `.x(a + b)`, `.x(!a)` (sums of plain numbers like `1/8` are fine) | binary expression, unary expression |
+| `.x(a ? b : c)` | a ? b : c |
+| `'bd'.fast(2)`, `2 .fast(2)`, `true.fast(2)`, `{ a: 1 }.b()` | a method call on a number, plain string, true / false, function or { … } |
+| a line that is only `42`, `'text'` or `true` | a statement that is not a pattern |
+| `f()()` | calling the result of a call |
+| `s("bd")[0]()` | computed method names (a[b]()) |
+| `s("bd")?.fast(2)` | optional chaining (?.) |
+| `if`, `for`, `while`, `import`, `new`, `class` | if statements, loops, imports, new, classes |
+| a syntax error, usually because you are mid-typing | the parser's own message |
+
+Anything else that is not in the tables above pauses too, reported by its JavaScript name.
+
+### Square brackets: two meanings
+
+Square brackets appear in two places, and only one of them pauses the blocks.
+
+- **Inside a pattern string, they are handled.** In `s("bd [sd hh] bd")` the brackets are
+  mini-notation: they group steps into one slot. They become a nested `[ ]` sequence block.
+- **Outside the quotes, they are a JavaScript list, which pauses.** In
+  `arrange([4, "bd sd"], [2, "hh*4"])` each pair of brackets holds separate items with
+  commas between them, here a length and a pattern. `.pick(["bd sd", "hh*4"])` is the same
+  kind. There is no block for a list yet.
+
+The quick test: is the bracket between quote marks? If yes, blocks show it.
+
+Curly braces have the same split. Inside a string, `"{bd sd, hh hh hh}"` is polymeter and
+stays one "pattern text" block. Outside a string, `{ name: value }` is settings, below.
 
 ### Settings: `{ name: value }`
 
@@ -66,12 +108,13 @@ The app's own Faust and rack code passes named settings in curly braces:
 `.fp({ cutMul: "<2 6 12>" })`, `.rp({ '1/Size': 0.6 })`, `.lfo({ rate: 0.5, shape: 'saw' })`.
 In blocks that is a `{ }` block holding one "name : value" block per setting.
 
-- A value is anything blocks can show: a number, plain text, a pattern, a name, a call,
-  even another `{ }`.
+- A value is anything blocks can show: a number, plain text, `true` / `false`, a pattern,
+  a name, a call, even another `{ }`.
 - A name is kept without its quotes. When text is written, a name that needs quotes
   (`1/Size`, `wet mix`) gets them and a plain one (`cutoff`) does not.
 - A setting with no value plugged in yet is left out of the text, like an empty slot.
 - `{ s: "kick" }` names a sound, so a kit sound there is a sound block.
+- Switches work: `{ sync: true }` shows `true` as a dropdown block with `false` and `null`.
 - Still pausing: spread (`{ ...more }`), computed names (`{ [name]: 1 }`) and functions
   defined inside the braces.
 

@@ -13,6 +13,7 @@
  *                pat_ident       NAME                    pat_chain      SOURCE, METHODS
  *                arg_num NUM     arg_str TEXT            arg_fn         PARAM, METHODS
  *                arg_obj         PROPS   (obj_prop KEY, VALUE stacked under PROPS)
+ *                arg_lit         VALUE   (true / false / null)
  *   methods      m_call          NAME, ARGn  (stacked under METHODS)
  *   mini         mini_seq / mini_alt / mini_stack  ITEMn
  *                mini_sound NAME   mini_word TEXT   mini_rest   mini_raw TEXT
@@ -97,6 +98,7 @@ function exprBlock(e, kitNames, soundCtx) {
   switch (base.kind) {
     case 'num': return { type: 'arg_num', fields: { NUM: base.text } };
     case 'str': return { type: 'arg_str', fields: { TEXT: base.text } };
+    case 'lit': return { type: 'arg_lit', fields: { VALUE: base.text } };
     case 'fn': {
       block = { type: 'arg_fn', fields: { PARAM: base.param } };
       if (chain?.length) block.inputs = { METHODS: { block: methodBlocks(chain, kitNames) } };
@@ -238,6 +240,7 @@ function exprFromBlock(b) {
   switch (b.type) {
     case 'arg_num': return { kind: 'num', text: String(field(b, 'NUM', '0')) };
     case 'arg_str': return { kind: 'str', text: String(field(b, 'TEXT')) };
+    case 'arg_lit': return { kind: 'lit', text: String(field(b, 'VALUE', 'true')) };
     case 'arg_obj': return { kind: 'obj', props: propsFrom(child(b, 'PROPS')) };
     case 'arg_fn': return { kind: 'fn', param: String(field(b, 'PARAM', 'x')) || 'x', chain: methodsFrom(child(b, 'METHODS')) };
     case 'pat_ident': return { kind: 'ident', name: String(field(b, 'NAME', 'silence')) };
@@ -250,7 +253,7 @@ function exprFromBlock(b) {
     case 'pat_chain': {
       const srcB = child(b, 'SOURCE');
       const base = srcB ? exprFromBlock(srcB) : { kind: 'ident', name: 'silence' };
-      if (base.kind === 'num' || base.kind === 'str' || base.kind === 'fn' || base.kind === 'obj') return base; // nothing to chain onto
+      if (['num', 'str', 'lit', 'fn', 'obj'].includes(base.kind)) return base; // nothing to chain onto
       const chain = [...(base.chain || []), ...methodsFrom(child(b, 'METHODS'))];
       const out = { ...base };
       delete out.chain;

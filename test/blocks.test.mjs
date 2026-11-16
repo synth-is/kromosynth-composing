@@ -101,6 +101,8 @@ const PROGRAMS = [
   "note(\"c3\").s(\"wclap-rack\").rack('/racks/synth-fx-rack.wclap-rack.tar.gz')\n  .rp({ 'studio.opendaw.commons.wet-chorus/Speed': 5, '1/Size': 0.6 })\n  .lfo({ c: 'studio.opendaw.commons.wet-chorus/Speed', rate: 0.25, depth: 0.8 }) // wobble",
   's("bd").env({\n  a: 0.05,   // attack\n  d: 0.4,\n}).set({})',
   's("bd").x({ "quoted": 1, 2: sine.range(1, 2), nested: { deep: x => x.fast(2) }, short })',
+  's("bd").lfo({ rate: 0.25, sync: true, retrigger: false, c: null }).loop(true)',
+  'stack(s("bd"), true, null)',
 ];
 
 test('subset: an untouched program comes back byte for byte', () => {
@@ -182,8 +184,12 @@ test('subset: code outside it pauses with the line and a reason in plain words',
     ['s("bd").fp({ ...more })', 1, /spread/],
     ['s("bd").fp({ [name]: 1 })', 1, /computed names inside/],
     ['s("bd").fp({ f() {} })', 1, /functions defined inside/],
-    ['s("bd").fp({ a: 1 }.b())', 1, /method call on a number, plain string, function or \{/],
+    ['s("bd").fp({ a: 1 }.b())', 1, /method call on a number, plain string, true \/ false, function or \{/],
     ['({ a: 1 })', 1, /not a pattern/],
+    ['true', 1, /not a pattern/],
+    ['s("bd").x(true.fast(2))', 1, /method call on a number, plain string, true \/ false/],
+    ['s("bd").x(/re/)', 1, /the value \/re\//],
+    ['s("bd").x(10n)', 1, /the value 10n/],
     ['s("bd").arrange([1, 2])', 1, /lists/],
     ['s("bd")\n\nawait samples("github:x/y")', 3, /await/],
     ['s("bd").every(4, x => { return x })', 1, /functions other than/],
@@ -236,6 +242,14 @@ test('subset: a setting with no value yet is left out; an empty { } prints as {}
   assert.equal(printProgram(blocksToProgram(state).stmts, res.program.tail), 's("bd").fp({})');
   const long = parseProgram('s("bd").fp({ firstLongSettingName: "<200 400 800 1600>", secondLongSettingName: sine.range(200, 2000) })');
   assert.equal(long.program.canon[0], 's("bd")\n  .fp({\n    firstLongSettingName: "<200 400 800 1600>",\n    secondLongSettingName: sine.range(200, 2000)\n  })');
+});
+
+test('subset: true, false and null are a value block, and flipping one reprints the statement', () => {
+  const { state, res } = roundTrip('s("bd").lfo({ sync:true })  // keep\n');
+  const lit = state.blocks.blocks[0].inputs.METHODS.block.inputs.ARG0.block.inputs.PROPS.block.inputs.VALUE.block;
+  assert.deepEqual(lit, { type: 'arg_lit', fields: { VALUE: 'true' } });
+  lit.fields.VALUE = 'false';
+  assert.equal(printProgram(blocksToProgram(state).stmts, res.program.tail), 's("bd").lfo({ sync: false })  // keep\n');
 });
 
 test('subset: a syntax error (you are mid-typing) pauses too, and says where', () => {

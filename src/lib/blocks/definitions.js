@@ -26,7 +26,7 @@
  * }
  */
 
-import { SOURCE_FNS } from './subset.js';
+import { SOURCE_FNS, FIXED_VALUES } from './subset.js';
 
 const COLOUR = {
   stmt: '#2f9e73',     // play / tempo
@@ -210,6 +210,14 @@ export function defineBlocks(Blockly, env) {
       this.setOutput(true, 'Expr');
       this.setColour(COLOUR.value);
       this.setTooltip('Plain text (single quotes): a name, not a pattern.');
+    },
+  };
+  Blockly.Blocks.arg_lit = {
+    init() {
+      this.appendDummyInput().appendField(new Blockly.FieldDropdown(FIXED_VALUES.map((v) => [v, v])), 'VALUE');
+      this.setOutput(true, 'Expr');
+      this.setColour(COLOUR.value);
+      this.setTooltip('true = on, false = off, null = no value. Used for switches such as { sync: true }.');
     },
   };
   Blockly.Blocks.arg_fn = {
@@ -440,6 +448,7 @@ export function makeToolbox(env) {
           { kind: 'block', type: 'pat_ident', fields: { NAME: 'sine' } },
           { kind: 'block', type: 'arg_num', fields: { NUM: '2' } },
           { kind: 'block', type: 'arg_str', fields: { TEXT: 'C:minor' } },
+          { kind: 'block', type: 'arg_lit', fields: { VALUE: 'true' } },
           { kind: 'block', ...obj(prop('name', num(0.5))).block },
           { kind: 'block', ...prop('name', num(0.5)) },
         ],

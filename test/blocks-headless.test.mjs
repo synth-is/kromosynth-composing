@@ -45,6 +45,7 @@ const PROGRAMS = [
   'note("c3 e3").s("bell").fp({ ratio: 2, cutMul: "<2 6 12>" })',
   "note(\"c3\").s(\"wclap-rack\").rack('/racks/x.tar.gz')\n  .rp({ 'a.b/Speed': 5, '1/Size': 0.6 })\n  .lfo({ c: 'a.b/Speed', rate: 0.25, shape: 'saw' })\n  .env({})",
   's("kick").x({ nested: { deep: x => x.fast(2) }, sig: sine.range(1, 2) })',
+  's("kick").lfo({ rate: 0.25, sync: true, retrigger: false, c: null }).loop(true)',
 ];
 
 test('headless: every block definition loads what the converter produces, and saves it back unchanged', () => {
@@ -150,6 +151,17 @@ test('headless: settings — edit a value, rename one, add one, and the text fol
   second.getInput('VALUE').connection.connect(half.outputConnection);
   await tick();
   assert.equal(editor.text, "// bell\nnote(\"c3\").s(\"bell\").fp({ '1/ratio': 3, gain: .5 })\n");
+});
+
+test('headless: a true / false block flips from its dropdown and refuses anything else', async () => {
+  const { workspace, editor, type } = setup();
+  type('s("kick").lfo({ sync: true })');
+  const [lit] = workspace.getBlocksByType('arg_lit');
+  lit.setFieldValue('false', 'VALUE');
+  await tick();
+  assert.equal(editor.text, 's("kick").lfo({ sync: false })');
+  lit.setFieldValue('maybe', 'VALUE');
+  assert.equal(lit.getFieldValue('VALUE'), 'false');
 });
 
 test('headless: text outside the subset pauses the link; fixing it resumes', async () => {
