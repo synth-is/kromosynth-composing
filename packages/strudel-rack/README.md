@@ -59,6 +59,9 @@ installRack()
 note("c3 e3 g3").s("wclap-rack").rack('https://api.synth.is/api/racks/<soundId>.json')
 ```
 
+To try a commit that is not on npm, load the same file from the public GitHub repo through
+jsDelivr instead: `https://cdn.jsdelivr.net/gh/synth-is/kromosynth-composing@<commit>/packages/strudel-rack/src/index.js`.
+
 A page can only register a service worker from its own origin, so the plugins' editor pages are not
 available on strudel.cc yet.
 

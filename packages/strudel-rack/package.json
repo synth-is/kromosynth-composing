@@ -1,10 +1,19 @@
 {
   "name": "@kromosynth/strudel-rack",
-  "version": "0.0.1",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "Play wclap-rack bundles (saved rack configurations: optional source instrument + serial WCLAP effect chain) from Strudel patterns.",
   "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/synth-is/kromosynth-composing.git",
+    "directory": "packages/strudel-rack"
+  },
+  "homepage": "https://github.com/synth-is/kromosynth-composing/tree/main/packages/strudel-rack#readme",
+  "bugs": "https://github.com/synth-is/kromosynth-composing/issues",
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",
